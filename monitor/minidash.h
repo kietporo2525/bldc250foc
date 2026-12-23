@@ -304,7 +304,6 @@ private:
     double rpmFromErpm(double erpm) const;
     int battNominal() const;
     double ratedCurrent() const;
-    double ratedRpm() const;
     double thermalFactor(double tFet) const;
 
     // Kết nối và xử lý số liệu
@@ -485,7 +484,6 @@ private:
     QDoubleSpinBox *mSpIinMax;
     QDoubleSpinBox *mSpOpenRpm;
     QDoubleSpinBox *mSpSlErpm;
-    QDoubleSpinBox *mSpRated;
 };
 
 // ---------------------------------------------------------------------------

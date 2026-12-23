@@ -1334,7 +1334,7 @@ DashPage::DashPage(VescInterface *vesc, QWidget *parent)
       mLogIsDemo(false), mLogInfoState(0), mLogInfoRows(0),
       mDetStage(DetIdle), mDetMsg(DetMsgReady), mDetMsgRole(RDim), mDetMsgArg(0),
       mRLState(0), mLastR(0.0), mLastL(0.0),
-      mDetTimer(nullptr), mLangBtn(nullptr), mSpRated(nullptr)
+      mDetTimer(nullptr), mLangBtn(nullptr)
 {
     gTheme = settingValue("darkTheme", true).toBool() ? makeDarkTheme() : makeLightTheme();
     gLangEn = settingValue("langEn", false).toBool();
@@ -1605,9 +1605,6 @@ void DashPage::applyLanguage()
                      ? trT("■  DỪNG GHI", "■  STOP LOG")
                      : trT("●  GHI LOG", "●  RECORD LOG"));
     mBtnPos->setText(mPosOn ? trT("TẮT HIỂN THỊ", "HIDE ANGLE") : trT("BẬT HIỂN THỊ", "SHOW ANGLE"));
-    if (mSpRated) {
-        mSpRated->setSpecialValueText(trT("chưa đặt", "not set"));
-    }
 
     if (!mOtherPorts.isEmpty()) {
         mScanNote = trT("Chưa thấy cổng USB của ESC (bỏ qua %1)",
@@ -1915,24 +1912,6 @@ QWidget *DashPage::buildMaintPage()
     sv->setSpacing(5);
     sv->addWidget(mkTrLabel("CÀI ĐẶT", "SETTINGS", uiFont(8, true, 1.5), RDim));
 
-    sv->addWidget(mkTrLabel("Tốc độ định mức (vòng/phút)", "Rated speed (rpm)", uiFont(8, true), RText));
-    mSpRated = new QDoubleSpinBox;
-    mSpRated->setRange(0, 20000);
-    mSpRated->setDecimals(0);
-    mSpRated->setSingleStep(10);
-    mSpRated->setSpecialValueText(trT("chưa đặt", "not set"));
-    mSpRated->setValue(settingValue("ratedRpm", 0.0).toDouble());
-    mSpRated->setFont(uiFont(9));
-    mSpRated->setStyleSheet(fieldCss());
-    sv->addWidget(mSpRated);
-    QLabel *ratedHint = mkTrLabel("Dùng để hiện % tốc độ định mức và vạch định mức trên đồng hồ, "
-                                  "đồ thị. Để trống nếu chưa biết: app chỉ hiện vòng/phút.",
-                                  "Used to show % of rated speed and reference marks on gauges and plots. "
-                                  "Leave unset if unknown: only rpm will be shown.",
-                                  uiFont(8), RDim);
-    ratedHint->setWordWrap(true);
-    sv->addWidget(ratedHint);
-
     sv->addSpacing(4);
     mSetInfo = mkLabel("", uiFont(8), RText);
     mSetInfo->setWordWrap(true);
@@ -1979,10 +1958,6 @@ QWidget *DashPage::buildMaintPage()
     connect(mBtnRL, &QPushButton::clicked, this, &DashPage::onDetectRL);
     connect(mBtnAll, &QPushButton::clicked, this, &DashPage::onDetectAll);
     connect(mBtnRestore, &QPushButton::clicked, this, &DashPage::onRestoreConf);
-    connect(mSpRated, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double val) {
-        setSettingValue("ratedRpm", val);
-        applyCfgToUi();
-    });
 
     return w;
 }
@@ -2094,11 +2069,6 @@ double DashPage::ratedCurrent() const
     return kRatedI;
 }
 
-double DashPage::ratedRpm() const
-{
-    return mSpRated ? mSpRated->value() : 0.0;
-}
-
 // Hệ số giảm dòng do nhiệt (giống firmware): 1 dưới mức 1, giảm tuyến tính tới 0 ở mức 2
 double DashPage::thermalFactor(double tFet) const
 {
@@ -2115,23 +2085,16 @@ void DashPage::applyCfgToUi()
 {
     const Cfg &c = mCfg;
     const double pp = polePairs();
-    const double rated = ratedRpm();
     const int vNom = battNominal();
 
     // ----- Trang GIÁM SÁT: thang đo theo cấu hình -----
     double nMax = 1000.0;
-    if (rated > 0.0) {
-        nMax = rated * 1.25;
-    } else if (c.lambda > 0.0) {
+    if (c.lambda > 0.0) {
         // Tốc độ không tải lý thuyết ở điện áp danh định: ωe = (Vdc / √3) / λ
         nMax = (vNom / std::sqrt(3.0)) / c.lambda / pp * 60.0 / (2.0 * kPI) * 1.1;
     }
     mGRpm->setBaseMax(niceScale(nMax));
-    QVector<QPair<double, int> > rm;
-    if (rated > 0.0) {
-        rm << qMakePair(rated, int(RYellow));
-    }
-    mGRpm->setMarks(rm);
+    mGRpm->setMarks(QVector<QPair<double, int> >());
 
     QVector<QPair<double, int> > im;
     im << qMakePair(c.iMax, int(RYellow));
@@ -2143,9 +2106,6 @@ void DashPage::applyCfgToUi()
     pm << qMakePair(kRatedPowerW, int(RYellow));
     mGP->setMarks(pm);
     mPlotRpm->clearHLines();
-    if (rated > 0.0) {
-        mPlotRpm->addHLine(rated, RYellow, trT("ĐỊNH MỨC", "RATED"));
-    }
 
     // ----- Bảo vệ: vùng màu theo ngưỡng trong ESC -----
     mTFet->setLimits(0.0, 120.0);
@@ -2527,11 +2487,8 @@ void DashPage::refreshLiveSubText()
     const MC_VALUES &v = mLastVal;
     const double rpm = rpmFromErpm(v.rpm);
     const double pin = v.v_in * v.current_in;
-    const double rated = ratedRpm();
     const double f = thermalFactor(v.temp_mos);
-    mGRpm->setSubText(rated > 0.0
-                      ? trT("%1 % định mức", "%1 % rated").arg(vn(std::fabs(rpm) / rated * 100.0, 0))
-                      : QString("%1 ERPM").arg(vn(v.rpm, 0)));
+    mGRpm->setSubText(QString("%1 ERPM").arg(vn(v.rpm, 0)));
     mGIph->setSubText(trT("giới hạn %1 A", "limit %1 A").arg(vn(mCfg.iMax * f, 1)));
     mGP->setSubText(trT("%1 % của %2 W", "%1 % of %2 W")
                     .arg(vn(pin / kRatedPowerW * 100.0, 0), vn(kRatedPowerW, 0)));
@@ -2575,8 +2532,14 @@ void DashPage::updateStage(const MC_VALUES &v)
     const double drive = qMax(std::fabs(v.iq), std::fabs(v.current_motor));
     mStageFault = (int(v.fault_code) != 0);
 
-    // Không còn cấp dòng trong 300 ms: nghỉ
-    if (drive < kKeepA) {
+    // Tốc độ dưới mức này thì firmware chạy trình tự vòng hở (phụ thuộc dòng)
+    const double frac = c.iMax > 0.0 ? qMin(1.0, std::fabs(v.iq) / c.iMax) : 1.0;
+    const double olMax = c.olRpm * (c.olRpmLow + (1.0 - c.olRpmLow) * frac);
+    const Stage firstOl = (c.tLock > 0.001) ? StAlign : StOpenLoop;
+
+    // Chỉ coi là NGHỈ khi cả dòng nhỏ (< kKeepA) VÀ rotor đã dừng (< kIdleErpm) trong 300 ms.
+    // Khi chạy không tải ở tốc độ cao (vd. 1300 rpm), dòng pha có thể chỉ ~0,1 A nhưng vẫn đang chạy VÒNG KÍN.
+    if (drive < kKeepA && erpmAbs < kIdleErpm) {
         if (mQuietSinceMs < 0) {
             mQuietSinceMs = now;
         }
@@ -2584,11 +2547,6 @@ void DashPage::updateStage(const MC_VALUES &v)
         mQuietSinceMs = -1;
     }
     const bool quiet = mQuietSinceMs >= 0 && now - mQuietSinceMs >= 300;
-
-    // Tốc độ dưới mức này thì firmware chạy trình tự vòng hở (phụ thuộc dòng)
-    const double frac = c.iMax > 0.0 ? qMin(1.0, std::fabs(v.iq) / c.iMax) : 1.0;
-    const double olMax = c.olRpm * (c.olRpmLow + (1.0 - c.olRpmLow) * frac);
-    const Stage firstOl = (c.tLock > 0.001) ? StAlign : StOpenLoop;
 
     if (mStageFault || quiet) {
         mStage = StIdle;
@@ -2598,13 +2556,11 @@ void DashPage::updateStage(const MC_VALUES &v)
     } else if (c.sensorMode != 0) {
         mStage = StRunning;
     } else if (mStage == StIdle || mStage == StHall || mStage == StObserver || mStage == StRunning) {
-        if (drive > kStartTrigA) {
-            if (erpmAbs < qMax(olMax, kIdleErpm)) {
-                mStageT0 = now;
-                mStage = firstOl;
-            } else {
-                mStage = StClosed;
-            }
+        if (erpmAbs >= qMax(olMax, kIdleErpm)) {
+            mStage = StClosed;
+        } else if (drive > kStartTrigA) {
+            mStageT0 = now;
+            mStage = firstOl;
         }
     } else if (mStage == StAlign || mStage == StOpenLoop) {
         const double el = (now - mStageT0) / 1000.0;
@@ -3091,7 +3047,6 @@ void DashPage::logSample(const MC_VALUES &v, double rpm, double iabs)
         "nghi", "dinh_vi", "vong_ho", "vong_kin", "hall", "quan_sat", "chay"
     };
     auto n = [](double x, int d) { return QString::number(x, 'f', d); };
-    const double rated = ratedRpm();
     const int st = qBound(0, int(mStage), 6);
 
     QStringList f;
@@ -3101,7 +3056,7 @@ void DashPage::logSample(const MC_VALUES &v, double rpm, double iabs)
       << n(v.v_in, 2) << n(v.current_in, 2) << n(v.v_in * v.current_in, 1) << n(iabs, 2)
       << n(v.id, 2) << n(v.iq, 2) << n(v.vd, 3) << n(v.vq, 3)
       << n(v.rpm, 0) << n(rpm, 1)
-      << (rated > 0.0 ? n(std::fabs(rpm) / rated * 100.0, 1) : QString())
+      << QString()
       << n(v.duty_now * 100.0, 1)
       << (mCfg.lambda > 0.0 ? n(1.5 * polePairs() * mCfg.lambda * v.iq, 3) : QString())
       << n(v.temp_mos, 1) << n(v.temp_motor, 1) << QString::number(mThermLevel)
